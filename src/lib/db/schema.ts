@@ -108,6 +108,12 @@ export const leads = pgTable('leads', {
 	stage: text('stage'),                                 // lookup: lead_stage
 	source: text('source'),                               // lookup: lead_source
 	warmth: text('warmth'),                               // lookup: lead_warmth
+	address: text('address'),
+	zip: text('zip'),
+	rating: real('rating'),
+	reviewCount: integer('review_count'),
+	scrapedAt: timestamp('scraped_at'),
+	downloadedAt: timestamp('downloaded_at'),
 	permitNumber: text('permit_number'),
 	assignedTo: text('assigned_to').references(() => users.id, { onDelete: 'set null' }),
 	notes: text('notes'),

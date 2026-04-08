@@ -6,7 +6,7 @@
  *
  * Queue item types (processed in this order per job):
  *   checkin  → POST /api/checkin
- *   task     → POST /api/job-tasks  (batched per checkin)
+ *   task     → POST /api/job-tasks
  *   notes    → POST /api/job-notes
  *   photo    → POST /api/photos     (one per photo)
  *   checkout → POST /api/checkout
@@ -18,13 +18,59 @@ const STORE = 'queue';
 
 export type QueueItemType = 'checkin' | 'checkout' | 'tasks' | 'notes' | 'photo';
 
+export interface CheckinQueuePayload {
+	projectId: string;
+	lat: number | null;
+	lng: number | null;
+	accuracy: number | null;
+	timestamp: string;
+}
+
+export interface TaskQueuePayload {
+	localTaskId: string;
+	taskId: string;
+	quantity: number | null;
+	notes: string;
+	lat: number | null;
+	lng: number | null;
+	accuracy: number | null;
+	projectId: string | null;
+	completedAt: string;
+}
+
+export interface NoteQueuePayload {
+	notes: string;
+}
+
+export interface PhotoQueuePayload {
+	localTaskId?: string | null;
+	serverJobTaskId?: string | null;
+	base64: string;
+	filename: string;
+	mimeType: string;
+	timestamp: string;
+}
+
+export interface CheckoutQueuePayload {
+	lat: number | null;
+	lng: number | null;
+	timestamp: string;
+}
+
+export type QueuePayload =
+	| CheckinQueuePayload
+	| TaskQueuePayload
+	| NoteQueuePayload
+	| PhotoQueuePayload
+	| CheckoutQueuePayload;
+
 export interface QueueItem {
 	id?: number; // auto-increment, assigned by IDB
 	type: QueueItemType;
 	// Local job ID used to link checkin → checkout/tasks/notes/photos before
 	// we have a real server checkinId
 	localJobId: string;
-	payload: unknown;
+	payload: QueuePayload;
 	// Once the checkin is synced, we store the real server ID here so
 	// subsequent items (tasks, notes, photos, checkout) use it
 	serverCheckinId?: string;

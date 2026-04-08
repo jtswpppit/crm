@@ -13,7 +13,17 @@
  *   5. checkout
  */
 
-import { getAll, remove, update, type QueueItem } from './offline-queue';
+import {
+	getAll,
+	remove,
+	update,
+	type CheckinQueuePayload,
+	type CheckoutQueuePayload,
+	type NoteQueuePayload,
+	type PhotoQueuePayload,
+	type QueueItem,
+	type TaskQueuePayload
+} from './offline-queue';
 
 export type SyncStatus = 'online' | 'offline' | 'syncing' | 'error';
 
@@ -81,7 +91,7 @@ async function processItem(item: QueueItem, serverIds: Record<string, string>) {
 
 	switch (item.type) {
 		case 'checkin': {
-			const body = item.payload as { projectId: string; lat: number | null; lng: number | null; accuracy: number | null; timestamp: string };
+			const body = item.payload as CheckinQueuePayload;
 			const res = await fetch('/api/checkin', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -103,19 +113,50 @@ async function processItem(item: QueueItem, serverIds: Record<string, string>) {
 
 		case 'tasks': {
 			if (!serverCheckinId) throw new Error('no serverCheckinId yet');
-			const body = item.payload as { tasks: { taskId: string; quantity?: number }[] };
+			const body = item.payload as TaskQueuePayload;
 			const res = await fetch('/api/job-tasks', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ checkinId: serverCheckinId, tasks: body.tasks })
+				body: JSON.stringify({
+					checkinId: serverCheckinId,
+					taskId: body.taskId,
+					quantity: body.quantity,
+					notes: body.notes,
+					lat: body.lat,
+					lng: body.lng,
+					accuracy: body.accuracy,
+					projectId: body.projectId,
+					completedAt: body.completedAt
+				})
 			});
 			if (!res.ok) throw new Error('tasks failed');
+			const { jobTask } = await res.json() as { jobTask?: { id?: string } };
+			if (jobTask?.id) {
+				const all = await getAll();
+				for (const other of all) {
+					if (other.type !== 'photo') continue;
+					const photoPayload = other.payload as PhotoQueuePayload;
+					if (
+						other.localJobId === item.localJobId &&
+						photoPayload.localTaskId === body.localTaskId &&
+						!photoPayload.serverJobTaskId
+					) {
+						await update({
+							...other,
+							payload: {
+								...photoPayload,
+								serverJobTaskId: jobTask.id
+							}
+						});
+					}
+				}
+			}
 			break;
 		}
 
 		case 'notes': {
 			if (!serverCheckinId) throw new Error('no serverCheckinId yet');
-			const body = item.payload as { notes: string };
+			const body = item.payload as NoteQueuePayload;
 			const res = await fetch('/api/job-notes', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -127,11 +168,13 @@ async function processItem(item: QueueItem, serverIds: Record<string, string>) {
 
 		case 'photo': {
 			if (!serverCheckinId) throw new Error('no serverCheckinId yet');
-			const body = item.payload as { base64: string; filename: string; mimeType: string };
+			const body = item.payload as PhotoQueuePayload;
 			const blob = base64ToBlob(body.base64, body.mimeType);
 			const form = new FormData();
 			form.append('file', new File([blob], body.filename, { type: body.mimeType }));
 			form.append('checkinId', serverCheckinId);
+			if (body.serverJobTaskId) form.append('jobTaskId', body.serverJobTaskId);
+			form.append('timestamp', body.timestamp);
 			const res = await fetch('/api/photos', { method: 'POST', body: form });
 			if (!res.ok) throw new Error('photo failed');
 			break;
@@ -139,11 +182,16 @@ async function processItem(item: QueueItem, serverIds: Record<string, string>) {
 
 		case 'checkout': {
 			if (!serverCheckinId) throw new Error('no serverCheckinId yet');
-			const body = item.payload as { lat: number | null; lng: number | null };
+			const body = item.payload as CheckoutQueuePayload;
 			const res = await fetch('/api/checkout', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ checkinId: serverCheckinId, lat: body.lat, lng: body.lng })
+				body: JSON.stringify({
+					checkinId: serverCheckinId,
+					lat: body.lat,
+					lng: body.lng,
+					timestamp: body.timestamp
+				})
 			});
 			if (!res.ok) throw new Error('checkout failed');
 			break;

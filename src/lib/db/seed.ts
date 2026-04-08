@@ -120,9 +120,9 @@ async function seed() {
 			{ name: 'Common Plan SWPPP', requiresQuantity: false },
 			{ name: 'General Plan SWPPP', requiresQuantity: false },
 			{ name: 'NOI Only', requiresQuantity: false },
-			{ name: 'Camera Install', requiresQuantity: false },
-			{ name: 'Sign Install', requiresQuantity: false },
-			{ name: 'Inlet Protection Install', requiresQuantity: false },
+			{ name: 'Camera Install', requiresQuantity: true, unitLabel: 'units' },
+			{ name: 'Sign Install', requiresQuantity: true, unitLabel: 'units' },
+			{ name: 'Inlet Protection Install', requiresQuantity: true, unitLabel: 'units' },
 			{ name: 'Straw Waddle (25 ft)', requiresQuantity: true, unitLabel: 'units' },
 			{ name: 'Extra Projects (Hourly)', requiresQuantity: true, unitLabel: 'hours' }
 		])

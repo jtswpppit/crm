@@ -10,14 +10,14 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
 
 	const body = await request.json();
-	const { checkinId, lat, lng } = body;
+	const { checkinId, lat, lng, timestamp } = body;
 
 	if (!checkinId) throw error(400, 'checkinId required');
 
 	const [checkin] = await db.select().from(checkins).where(eq(checkins.id, checkinId)).limit(1);
 	if (!checkin) throw error(404, 'Check-in not found');
 
-	const now = new Date();
+	const now = timestamp ? new Date(timestamp) : new Date();
 	const durationMins = (now.getTime() - checkin.timestamp.getTime()) / 1000 / 60;
 
 	let distanceKm: number | null = null;
@@ -31,6 +31,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		.insert(checkouts)
 		.values({
 			checkinId,
+			timestamp: now,
 			lat: lat ?? null,
 			lng: lng ?? null,
 			locationName: geo?.locationName ?? null,

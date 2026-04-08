@@ -38,6 +38,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const [taskRows, photoRows] = checkinIds.length > 0 ? await Promise.all([
 		db.select({
 			checkinId: jobTasks.checkinId,
+			projectId: jobTasks.projectId,
+			projectName: projects.projectName,
+			clientName: companies.name,
 			taskName: tasks.name,
 			quantity: jobTasks.quantity,
 			unitLabel: tasks.unitLabel,
@@ -51,6 +54,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 		})
 		.from(jobTasks)
 		.innerJoin(tasks, eq(tasks.id, jobTasks.taskId))
+		.leftJoin(projects, eq(projects.id, jobTasks.projectId))
+		.leftJoin(companies, eq(companies.id, projects.companyId))
 		.where(inArray(jobTasks.checkinId, checkinIds)),
 
 		db.select({

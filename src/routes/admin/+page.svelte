@@ -6,14 +6,24 @@
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 
-	const VIEWS = ['view-dashboard', 'view-records', 'view-reports', 'view-data', 'view-settings'];
-	const initialView = VIEWS.includes($page.url.searchParams.get('view') ?? '') ? $page.url.searchParams.get('view')! : 'view-dashboard';
-	let activeView = $state((['view-team', 'view-builders', 'view-jobs'].includes(initialView) ? 'view-data' : initialView) as string);
+	type ReportsTab = 'timesheets' | 'summary' | 'weekly';
+
+	const VIEWS = ['view-dashboard', 'view-records', 'view-reports', 'view-data', 'view-settings'] as const;
+	const initialViewParam = $page.url.searchParams.get('view') ?? '';
+	const initialView = VIEWS.includes(initialViewParam as (typeof VIEWS)[number]) ? initialViewParam : 'view-dashboard';
+	const normalizedInitialView = initialView === 'view-records' ? 'view-reports' : initialView;
+	let activeView = $state((['view-team', 'view-builders', 'view-jobs'].includes(normalizedInitialView) ? 'view-data' : normalizedInitialView) as string);
 	let activeDataTab = $state<'team' | 'builders' | 'jobs' | 'tasks'>('team');
+	let reportsTab = $state<ReportsTab>(initialView === 'view-records' ? 'timesheets' : 'summary');
 
 	function setView(id: string) {
 		activeView = id;
 		goto(`?view=${id}`, { replaceState: true, keepFocus: true, noScroll: true });
+	}
+
+	function openReports(tab: ReportsTab = 'timesheets') {
+		reportsTab = tab;
+		setView('view-reports');
 	}
 	let mapVisible = $state(false);
 	let sidebarOpen = $state(false);
@@ -135,6 +145,15 @@
 		}
 	});
 
+	function getTaskProjectLabel(task: { projectName?: string | null; clientName?: string | null }) {
+		if (!task.projectName) return null;
+		return task.clientName ? `${task.clientName}: ${task.projectName}` : task.projectName;
+	}
+
+	function getDistinctTaskProjects(taskList: Array<{ projectName?: string | null; clientName?: string | null }>) {
+		return [...new Set(taskList.map(getTaskProjectLabel).filter((label): label is string => !!label))];
+	}
+
 	// Simple polyline decoder for OSRM encoded geometry
 	function decodePolyline(encoded: string): [number, number][] {
 		const coords: [number, number][] = [];
@@ -235,13 +254,10 @@
 
 	const titleMap: Record<string, string> = {
 		'view-dashboard': 'Review & Export',
-		'view-records': 'Timesheets & Records',
 		'view-reports': 'Reports',
 		'view-data': 'Data Management',
 		'view-settings': 'Settings'
 	};
-
-	let reportsTab = $state<'summary' | 'weekly'>('summary');
 
 	function formatTime(ts: string | Date | null) {
 		if (!ts) return '—';
@@ -280,6 +296,7 @@
 
 	// Detail panel (timesheets row click)
 	let detailRecord = $state<typeof records[0] | null>(null);
+	let detailTaskProjects = $derived(detailRecord ? getDistinctTaskProjects(detailRecord.tasks) : []);
 
 	// ── QuickBooks ─────────────────────────────────────────────────────────
 	let qbConnected = $state(data.qbConnected);
@@ -396,8 +413,9 @@
 	})());
 
 	// ── User management ───────────────────────────────────────────────────
-	type UserRow = { id: string; name: string; email: string; role: 'admin' | 'staff'; phone: string | null; createdAt: Date | string; archivedAt: Date | string | null };
-	type UserModal = { mode: 'create' | 'edit'; id?: string; name: string; email: string; phone: string; role: 'admin' | 'staff'; password: string; error: string };
+	type UserRole = 'admin' | 'supervisor' | 'sales' | 'field' | 'builder';
+	type UserRow = { id: string; name: string; email: string; role: UserRole; phone: string | null; createdAt: Date | string; archivedAt: Date | string | null };
+	type UserModal = { mode: 'create' | 'edit'; id?: string; name: string; email: string; phone: string; role: UserRole; password: string; error: string };
 
 	let teamUsers = $state<UserRow[]>(data.staff as UserRow[]);
 	let userModal = $state<UserModal | null>(null);
@@ -639,7 +657,8 @@
 	function exportCSV() {
 		const date = new Date().toISOString().slice(0, 10);
 
-		if (activeView === 'view-records') {
+		if (activeView === 'view-reports') {
+			if (reportsTab === 'timesheets') {
 			const rows = [
 				['Date', 'Staff', 'Client', 'Project', 'Address', 'Check In', 'Check Out', 'Duration (min)', 'Distance (km)', 'Start Miles', 'End Miles', 'Miles Driven', 'Tasks', 'Status', 'Notes'].join(','),
 				...filteredRecords.map((r) => [
@@ -661,8 +680,8 @@
 				].map((v) => `"${v}"`).join(','))
 			].join('\n');
 			downloadCSV(rows, `fieldops-timesheets-${date}.csv`);
-
-		} else if (activeView === 'view-reports') {
+			return;
+			}
 			if (reportsTab === 'weekly') {
 				exportWeeklyCSV();
 				return;
@@ -1020,12 +1039,15 @@
 			<div class="adm-nav-label">Field Ops</div>
 			{#each [
 				{ id: 'view-dashboard', label: 'Dashboard', icon: 'grid' },
-				{ id: 'view-records', label: 'Timesheets', icon: 'briefcase' },
 				{ id: 'view-reports', label: 'Reports', icon: 'bar-chart' },
 				{ id: 'view-data', label: 'Data', icon: 'database' },
 			] as item}
 				<button
-					onclick={() => { setView(item.id); sidebarOpen = false; }}
+					onclick={() => {
+						if (item.id === 'view-reports') openReports('timesheets');
+						else setView(item.id);
+						sidebarOpen = false;
+					}}
 					class="adm-nav-item {activeView === item.id ? 'adm-nav-item--active' : ''}"
 				>
 					<svg class="adm-nav-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1060,7 +1082,6 @@
 
 		<!-- Sidebar footer -->
 		<div class="adm-sidebar-footer">
-			<div class="adm-avatar">{data.user.name.slice(0,2).toUpperCase()}</div>
 			<div class="adm-sf-info">
 				<b>{data.user.name}</b>
 				<small>{data.user.role}</small>
@@ -1093,8 +1114,7 @@
 					<div class="adm-page-title">{titleMap[activeView]}</div>
 					<div class="adm-page-sub">
 						{#if activeView === 'view-dashboard'}Welcome back, {data.user.name.split(' ')[0]}.{/if}
-						{#if activeView === 'view-records'}Field crew timesheets.{/if}
-						{#if activeView === 'view-reports'}Billing, invoices, weekly reports.{/if}
+						{#if activeView === 'view-reports'}Timesheets, billing, invoices, weekly reports.{/if}
 						{#if activeView === 'view-data'}Manage companies, projects, and tasks.{/if}
 						{#if activeView === 'view-settings'}Platform configuration and integrations.{/if}
 					</div>
@@ -1129,12 +1149,12 @@
 					</a>
 				{/if}
 				<!-- Export -->
-				{#if activeView === 'view-records' || activeView === 'view-reports'}
+				{#if activeView === 'view-reports'}
 					<button onclick={exportCSV} class="adm-topbar-btn adm-topbar-btn--secondary">
 						<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>
 						</svg>
-						<span>Export {activeView === 'view-reports' ? 'Reports' : 'Timesheets'}</span>
+						<span>Export {reportsTab === 'timesheets' ? 'Timesheets' : reportsTab === 'weekly' ? 'Weekly Reports' : 'Reports'}</span>
 					</button>
 				{/if}
 				<!-- QB button -->
@@ -1192,181 +1212,85 @@
 			<!-- Dashboard View -->
 			<!-- Dashboard View -->
 			{#if activeView === 'view-dashboard'}
-				<div class="bg-white border border-slate-100 rounded-[1.5rem] shadow-sm overflow-hidden">
-					<div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-						<h3 class="text-sm font-bold text-slate-800">Latest Check-ins</h3>
-						<span class="text-xs font-semibold text-slate-400">{records.length} total</span>
+				<div class="space-y-4">
+					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+						<div class="rounded-[1.5rem] border border-emerald-100 bg-white p-5 shadow-sm">
+							<div class="flex items-start justify-between gap-3">
+								<div>
+									<p class="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-500">Currently Checked In</p>
+									<p class="mt-2 text-3xl font-extrabold text-slate-900">{metrics.activeStaff}</p>
+									<p class="mt-1 text-xs font-semibold text-slate-400">
+										{metrics.activeStaff === 1 ? '1 crew member online' : `${metrics.activeStaff} crew members online`}
+									</p>
+								</div>
+								<span class="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+									<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
+								</span>
+							</div>
+						</div>
 					</div>
-					{#if records.length === 0}
-						<div class="p-12 text-center text-slate-400 text-sm font-semibold">No check-ins yet.</div>
-					{:else}
-						<table class="w-full text-left border-collapse">
-							<thead>
-								<tr class="bg-slate-50 border-b border-slate-100 text-[10px] uppercase tracking-widest text-slate-400 font-bold">
-									<th class="px-6 py-3">Staff</th>
-									<th class="px-6 py-3">Date</th>
-									<th class="px-6 py-3">Check In</th>
-									<th class="px-6 py-3">Check Out</th>
-									<th class="px-6 py-3 hidden md:table-cell">Location</th>
-									<th class="px-6 py-3 text-right">Duration</th>
-									<th class="px-6 py-3 text-center">Status</th>
-								</tr>
-							</thead>
-							<tbody class="text-sm">
-								{#each records.slice(0, 20) as rec}
-									<tr class="border-b border-slate-50 hover:bg-slate-50 transition-colors {!rec.checkout ? 'bg-indigo-50/30' : ''}">
-										<td class="px-6 py-3.5">
-											<div class="flex items-center gap-2.5">
-												<img src="https://api.dicebear.com/7.x/avataaars/svg?seed={rec.user.name}" class="w-7 h-7 rounded-full bg-slate-100" alt={rec.user.name} />
-												<span class="font-bold text-slate-800">{rec.user.name}</span>
-												{#if !rec.checkout}
-													<span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span></span>
-												{/if}
-											</div>
-										</td>
-										<td class="px-6 py-3.5 text-slate-500 font-medium">{formatDate(rec.checkin.timestamp)}</td>
-										<td class="px-6 py-3.5 font-semibold text-slate-700">{formatTime(rec.checkin.timestamp)}</td>
-										<td class="px-6 py-3.5 font-semibold {rec.checkout ? 'text-slate-700' : 'text-indigo-400'}">
-											{rec.checkout ? formatTime(rec.checkout.timestamp) : 'Active'}
-										</td>
-										<td class="px-6 py-3.5 text-slate-500 text-xs hidden md:table-cell max-w-[180px] truncate">
-											{rec.project.address ?? rec.project.projectName}
-										</td>
-										<td class="px-6 py-3.5 font-bold text-indigo-600 text-right">{formatDuration(rec.checkout?.durationMins)}</td>
-										<td class="px-6 py-3.5 text-center">
-											<span class="inline-flex px-2.5 py-1 rounded-md {statusClass(rec)} text-[10px] font-bold uppercase tracking-wider">
-												{getStatus(rec)}
-											</span>
-										</td>
+
+					<div class="bg-white border border-slate-100 rounded-[1.5rem] shadow-sm overflow-hidden">
+						<div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+							<h3 class="text-sm font-bold text-slate-800">Latest Check-ins</h3>
+							<span class="text-xs font-semibold text-slate-400">{records.length} total</span>
+						</div>
+						{#if records.length === 0}
+							<div class="p-12 text-center text-slate-400 text-sm font-semibold">No check-ins yet.</div>
+						{:else}
+							<table class="w-full text-left border-collapse">
+								<thead>
+									<tr class="bg-slate-50 border-b border-slate-100 text-[10px] uppercase tracking-widest text-slate-400 font-bold">
+										<th class="px-6 py-3">Staff</th>
+										<th class="px-6 py-3">Date</th>
+										<th class="px-6 py-3">Check In</th>
+										<th class="px-6 py-3">Check Out</th>
+										<th class="px-6 py-3 hidden md:table-cell">Location</th>
+										<th class="px-6 py-3 text-right">Duration</th>
+										<th class="px-6 py-3 text-center">Status</th>
 									</tr>
-								{/each}
-							</tbody>
-						</table>
-					{/if}
-				</div>
-
-
-			<!-- Timesheets View -->
-			{:else if activeView === 'view-records'}
-				<!-- Filter bar -->
-				<div class="bg-white border border-slate-100 rounded-[1.5rem] shadow-sm p-5 mb-6">
-					<div class="flex flex-wrap gap-3 items-end">
-						<div class="flex flex-col gap-1">
-							<label for="f-from" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">From</label>
-							<input id="f-from" type="date" bind:value={filterDateFrom} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
-						</div>
-						<div class="flex flex-col gap-1">
-							<label for="f-to" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">To</label>
-							<input id="f-to" type="date" bind:value={filterDateTo} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
-						</div>
-						<div class="flex flex-col gap-1">
-							<label for="f-staff" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Staff</label>
-							<select id="f-staff" bind:value={filterStaff} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none">
-								<option value="">All Staff</option>
-								{#each data.staff as s}
-									<option value={s.id}>{s.name}</option>
-								{/each}
-							</select>
-						</div>
-						<div class="flex flex-col gap-1">
-							<label for="f-project" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Project</label>
-							<select id="f-project" bind:value={filterProject} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none">
-								<option value="">All Projects</option>
-								{#each data.allProjects as p}
-									<option value={p.id}>{p.clientName} — {p.projectName}</option>
-								{/each}
-							</select>
-						</div>
-						<div class="flex flex-col gap-1">
-							<label for="f-status" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</label>
-							<select id="f-status" bind:value={filterStatus} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none">
-								<option value="">All Statuses</option>
-								<option value="active">Active</option>
-								<option value="completed">Completed</option>
-							</select>
-						</div>
-						{#if hasFilters}
-							<button onclick={clearFilters} class="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg text-sm font-semibold hover:bg-slate-200 transition-colors">
-								Clear filters
-							</button>
-						{/if}
-						<div class="ml-auto text-xs font-semibold text-slate-400 self-end pb-2">
-							{filteredRecords.length} of {records.length} records
-						</div>
-					</div>
-				</div>
-
-				<div class="bg-white border border-slate-100 rounded-[1.5rem] shadow-sm overflow-hidden">
-					{#if filteredRecords.length === 0}
-						<div class="p-10 text-center text-slate-400 text-sm font-semibold">No records match filters.</div>
-					{:else}
-						<table class="w-full text-left border-collapse">
-							<thead>
-								<tr class="bg-slate-50 border-b border-slate-100 text-[10px] uppercase tracking-widest text-slate-400 font-bold">
-									<th class="px-6 py-4">Date</th>
-									<th class="px-6 py-4">Staff</th>
-									<th class="px-6 py-4">Client / Site</th>
-									<th class="px-6 py-4">Check In</th>
-									<th class="px-6 py-4">Check Out</th>
-									<th class="px-6 py-4">Tasks</th>
-									<th class="px-6 py-4 text-right">Duration</th>
-									<th class="px-6 py-4 text-right">Distance</th>
-									<th class="px-6 py-4 text-right hidden lg:table-cell">Mileage</th>
-									<th class="px-6 py-4 text-center">Status</th>
-								</tr>
-							</thead>
-							<tbody class="text-sm">
-								{#each filteredRecords as rec}
-									<tr
-										onclick={() => { detailRecord = rec; }}
-										class="border-b border-slate-50 hover:bg-indigo-50/30 cursor-pointer transition-colors {detailRecord?.checkin.id === rec.checkin.id ? 'bg-indigo-50/50' : ''}"
-									>
-										<td class="px-6 py-4 font-medium text-slate-600">{formatDate(rec.checkin.timestamp)}</td>
-										<td class="px-6 py-4 font-bold text-slate-800">{rec.user.name}</td>
-										<td class="px-6 py-4">{rec.project.clientName}<br/><span class="text-xs text-slate-400">{rec.project.address ?? rec.project.projectName}</span></td>
-										<td class="px-6 py-4 font-semibold text-slate-700">{formatTime(rec.checkin.timestamp)}</td>
-										<td class="px-6 py-4 font-semibold {rec.checkout ? 'text-slate-700' : 'text-indigo-400'}">
-											{rec.checkout ? formatTime(rec.checkout.timestamp) : 'Active'}
-										</td>
-										<td class="px-6 py-4 text-xs text-slate-500 max-w-[180px]">
-											{#if rec.tasks.length > 0}
-												<span class="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded-md font-bold text-[10px]">
-													{rec.tasks.length} task{rec.tasks.length !== 1 ? 's' : ''}
+								</thead>
+								<tbody class="text-sm">
+									{#each records.slice(0, 20) as rec}
+										<tr class="border-b border-slate-50 hover:bg-slate-50 transition-colors {!rec.checkout ? 'bg-indigo-50/30' : ''}">
+											<td class="px-6 py-3.5">
+												<div class="flex items-center gap-2.5">
+													<span class="font-bold text-slate-800">{rec.user.name}</span>
+													{#if !rec.checkout}
+														<span class="relative flex h-2 w-2"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span><span class="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span></span>
+													{/if}
+												</div>
+											</td>
+											<td class="px-6 py-3.5 text-slate-500 font-medium">{formatDate(rec.checkin.timestamp)}</td>
+											<td class="px-6 py-3.5 font-semibold text-slate-700">{formatTime(rec.checkin.timestamp)}</td>
+											<td class="px-6 py-3.5 font-semibold {rec.checkout ? 'text-slate-700' : 'text-indigo-400'}">
+												{rec.checkout ? formatTime(rec.checkout.timestamp) : 'Active'}
+											</td>
+											<td class="px-6 py-3.5 text-slate-500 text-xs hidden md:table-cell max-w-[180px] truncate">
+												{rec.project.address ?? rec.project.projectName}
+											</td>
+											<td class="px-6 py-3.5 font-bold text-indigo-600 text-right">{formatDuration(rec.checkout?.durationMins)}</td>
+											<td class="px-6 py-3.5 text-center">
+												<span class="inline-flex px-2.5 py-1 rounded-md {statusClass(rec)} text-[10px] font-bold uppercase tracking-wider">
+													{getStatus(rec)}
 												</span>
-											{:else}
-												<span class="text-slate-300">—</span>
-											{/if}
-										</td>
-										<td class="px-6 py-4 font-bold text-indigo-600 text-right">{formatDuration(rec.checkout?.durationMins)}</td>
-										<td class="px-6 py-4 text-right text-slate-500 font-semibold text-xs">
-											{rec.checkout?.distanceKm != null ? `${rec.checkout.distanceKm.toFixed(1)} km` : '—'}
-										</td>
-										<td class="px-6 py-4 text-right text-slate-500 font-semibold text-xs hidden lg:table-cell">
-											{#if rec.checkin.startMiles != null && rec.checkin.endMiles != null}
-												<span class="text-slate-700">{rec.checkin.endMiles - rec.checkin.startMiles} mi</span>
-												<span class="block text-[10px] text-slate-400">{rec.checkin.startMiles}→{rec.checkin.endMiles}</span>
-											{:else if rec.checkin.startMiles != null}
-												<span class="text-slate-400">Start: {rec.checkin.startMiles}</span>
-											{:else}
-												<span class="text-slate-300">—</span>
-											{/if}
-										</td>
-										<td class="px-6 py-4 text-center">
-											<span class="inline-flex px-2 py-1 rounded-md {statusClass(rec)} text-[10px] font-bold uppercase tracking-wider">
-												{getStatus(rec)}
-											</span>
-										</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					{/if}
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{/if}
+					</div>
 				</div>
 
 			<!-- Reports View -->
 			{:else if activeView === 'view-reports'}
 				<!-- Sub-tabs -->
 				<div class="flex gap-1 mb-6 bg-slate-100 rounded-xl p-1 w-fit flex-wrap">
+					<button
+						onclick={() => reportsTab = 'timesheets'}
+						class="px-5 py-2 rounded-lg text-sm font-bold transition-colors {reportsTab === 'timesheets' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}"
+					>Timesheets</button>
 					<button
 						onclick={() => reportsTab = 'summary'}
 						class="px-5 py-2 rounded-lg text-sm font-bold transition-colors {reportsTab === 'summary' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}"
@@ -1377,7 +1301,123 @@
 					>Weekly Reports</button>
 				</div>
 
-				{#if reportsTab === 'summary'}
+				{#if reportsTab === 'timesheets'}
+				<div class="space-y-6">
+					<div class="bg-white border border-slate-100 rounded-[1.5rem] shadow-sm p-5">
+						<div class="flex flex-wrap gap-3 items-end">
+							<div class="flex flex-col gap-1">
+								<label for="f-from" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">From</label>
+								<input id="f-from" type="date" bind:value={filterDateFrom} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+							</div>
+							<div class="flex flex-col gap-1">
+								<label for="f-to" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">To</label>
+								<input id="f-to" type="date" bind:value={filterDateTo} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+							</div>
+							<div class="flex flex-col gap-1">
+								<label for="f-staff" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Staff</label>
+								<select id="f-staff" bind:value={filterStaff} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none">
+									<option value="">All Staff</option>
+									{#each data.staff as s}
+										<option value={s.id}>{s.name}</option>
+									{/each}
+								</select>
+							</div>
+							<div class="flex flex-col gap-1">
+								<label for="f-project" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Project</label>
+								<select id="f-project" bind:value={filterProject} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none">
+									<option value="">All Projects</option>
+									{#each data.allProjects as p}
+										<option value={p.id}>{p.clientName} — {p.projectName}</option>
+									{/each}
+								</select>
+							</div>
+							<div class="flex flex-col gap-1">
+								<label for="f-status" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</label>
+								<select id="f-status" bind:value={filterStatus} class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none">
+									<option value="">All Statuses</option>
+									<option value="active">Active</option>
+									<option value="completed">Completed</option>
+								</select>
+							</div>
+							{#if hasFilters}
+								<button onclick={clearFilters} class="px-4 py-2 bg-slate-100 text-slate-600 rounded-lg text-sm font-semibold hover:bg-slate-200 transition-colors">
+									Clear filters
+								</button>
+							{/if}
+							<div class="ml-auto text-xs font-semibold text-slate-400 self-end pb-2">
+								{filteredRecords.length} of {records.length} records
+							</div>
+						</div>
+					</div>
+
+					<div class="bg-white border border-slate-100 rounded-[1.5rem] shadow-sm overflow-hidden">
+						{#if filteredRecords.length === 0}
+							<div class="p-10 text-center text-slate-400 text-sm font-semibold">No records match filters.</div>
+						{:else}
+							<table class="w-full text-left border-collapse">
+								<thead>
+									<tr class="bg-slate-50 border-b border-slate-100 text-[10px] uppercase tracking-widest text-slate-400 font-bold">
+										<th class="px-6 py-4">Date</th>
+										<th class="px-6 py-4">Staff</th>
+										<th class="px-6 py-4">Client / Site</th>
+										<th class="px-6 py-4">Check In</th>
+										<th class="px-6 py-4">Check Out</th>
+										<th class="px-6 py-4">Tasks</th>
+										<th class="px-6 py-4 text-right">Duration</th>
+										<th class="px-6 py-4 text-right">Distance</th>
+										<th class="px-6 py-4 text-right hidden lg:table-cell">Mileage</th>
+										<th class="px-6 py-4 text-center">Status</th>
+									</tr>
+								</thead>
+								<tbody class="text-sm">
+									{#each filteredRecords as rec}
+										<tr
+											onclick={() => { detailRecord = rec; }}
+											class="border-b border-slate-50 hover:bg-indigo-50/30 cursor-pointer transition-colors {detailRecord?.checkin.id === rec.checkin.id ? 'bg-indigo-50/50' : ''}"
+										>
+											<td class="px-6 py-4 font-medium text-slate-600">{formatDate(rec.checkin.timestamp)}</td>
+											<td class="px-6 py-4 font-bold text-slate-800">{rec.user.name}</td>
+											<td class="px-6 py-4">{rec.project.clientName}<br/><span class="text-xs text-slate-400">{rec.project.address ?? rec.project.projectName}</span></td>
+											<td class="px-6 py-4 font-semibold text-slate-700">{formatTime(rec.checkin.timestamp)}</td>
+											<td class="px-6 py-4 font-semibold {rec.checkout ? 'text-slate-700' : 'text-indigo-400'}">
+												{rec.checkout ? formatTime(rec.checkout.timestamp) : 'Active'}
+											</td>
+											<td class="px-6 py-4 text-xs text-slate-500 max-w-[180px]">
+												{#if rec.tasks.length > 0}
+													<span class="inline-flex items-center gap-1 px-2 py-0.5 bg-indigo-50 text-indigo-600 rounded-md font-bold text-[10px]">
+														{rec.tasks.length} task{rec.tasks.length !== 1 ? 's' : ''}
+													</span>
+												{:else}
+													<span class="text-slate-300">—</span>
+												{/if}
+											</td>
+											<td class="px-6 py-4 font-bold text-indigo-600 text-right">{formatDuration(rec.checkout?.durationMins)}</td>
+											<td class="px-6 py-4 text-right text-slate-500 font-semibold text-xs">
+												{rec.checkout?.distanceKm != null ? `${rec.checkout.distanceKm.toFixed(1)} km` : '—'}
+											</td>
+											<td class="px-6 py-4 text-right text-slate-500 font-semibold text-xs hidden lg:table-cell">
+												{#if rec.checkin.startMiles != null && rec.checkin.endMiles != null}
+													<span class="text-slate-700">{rec.checkin.endMiles - rec.checkin.startMiles} mi</span>
+													<span class="block text-[10px] text-slate-400">{rec.checkin.startMiles}→{rec.checkin.endMiles}</span>
+												{:else if rec.checkin.startMiles != null}
+													<span class="text-slate-400">Start: {rec.checkin.startMiles}</span>
+												{:else}
+													<span class="text-slate-300">—</span>
+												{/if}
+											</td>
+											<td class="px-6 py-4 text-center">
+												<span class="inline-flex px-2 py-1 rounded-md {statusClass(rec)} text-[10px] font-bold uppercase tracking-wider">
+													{getStatus(rec)}
+												</span>
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{/if}
+					</div>
+				</div>
+				{:else if reportsTab === 'summary'}
 				<div class="space-y-6">
 					<!-- Per-staff summary -->
 					<div class="bg-white border border-slate-100 rounded-[1.5rem] shadow-sm overflow-hidden">
@@ -1404,10 +1444,7 @@
 										{@const avgMins = memberRecs.length ? totalMins / memberRecs.length : 0}
 										<tr class="border-b border-slate-50 hover:bg-slate-50 transition-colors">
 											<td class="px-6 py-4">
-												<div class="flex items-center gap-3">
-													<img src="https://api.dicebear.com/7.x/avataaars/svg?seed={member.name}" class="w-7 h-7 rounded-full bg-slate-100" alt={member.name} />
-													<span class="font-bold text-slate-800">{member.name}</span>
-												</div>
+												<span class="font-bold text-slate-800">{member.name}</span>
 											</td>
 											<td class="px-6 py-4 text-right font-bold text-slate-700">{memberRecs.length}</td>
 											<td class="px-6 py-4 text-right font-bold text-indigo-600">{Math.round(totalMins / 60 * 10) / 10}h</td>
@@ -1562,7 +1599,7 @@
 								</button>
 							{/if}
 							<button
-								onclick={() => { userModal = { mode: 'create', name: '', email: '', phone: '', role: 'staff', password: '', error: '' }; }}
+								onclick={() => { userModal = { mode: 'create', name: '', email: '', phone: '', role: 'field', password: '', error: '' }; }}
 								class="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-700 transition-colors shadow-sm shadow-indigo-200"
 							>
 								<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -1594,15 +1631,12 @@
 										{@const isArchived = !!member.archivedAt}
 										<tr class="border-b border-slate-50 transition-colors {isArchived ? 'opacity-60 bg-slate-50/50' : 'hover:bg-slate-50'}">
 											<td class="px-6 py-4">
-												<div class="flex items-center gap-3">
-													<img src="https://api.dicebear.com/7.x/avataaars/svg?seed={member.name}" class="w-8 h-8 rounded-full bg-slate-100 object-cover {isArchived ? 'grayscale' : ''}" alt={member.name} />
-													<span class="font-bold text-slate-800">{member.name}</span>
-												</div>
+												<span class="font-bold text-slate-800">{member.name}</span>
 											</td>
 											<td class="px-6 py-4 text-slate-500 hidden sm:table-cell">{member.email}</td>
 											<td class="px-6 py-4 text-slate-500 hidden md:table-cell">{member.phone ?? '—'}</td>
 											<td class="px-6 py-4">
-												<span class="inline-flex px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider {member.role === 'admin' ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-500'}">
+												<span class="inline-flex px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider {member.role === 'admin' || member.role === 'supervisor' ? 'bg-indigo-50 text-indigo-600' : member.role === 'sales' ? 'bg-sky-50 text-sky-600' : member.role === 'builder' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-500'}">
 													{member.role}
 												</span>
 											</td>
@@ -2143,13 +2177,16 @@
 <nav class="lg:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-slate-100 flex items-stretch" style="padding-bottom: env(safe-area-inset-bottom);">
 	{#each [
 		{ id: 'view-dashboard', label: 'Dash', icon: 'layout' },
-		{ id: 'view-records', label: 'Time', icon: 'briefcase' },
 		{ id: 'view-reports', label: 'Reports', icon: 'bar-chart' },
 		{ id: 'view-data', label: 'Data', icon: 'database' },
 		{ id: 'view-settings', label: 'Settings', icon: 'settings' }
 	] as item}
 		<button
-			onclick={() => { setView(item.id); sidebarOpen = false; }}
+			onclick={() => {
+				if (item.id === 'view-reports') openReports('timesheets');
+				else setView(item.id);
+				sidebarOpen = false;
+			}}
 			class="flex-1 flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-bold tracking-wide transition-colors {activeView === item.id ? 'text-indigo-600' : 'text-slate-400'}"
 		>
 			<svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2250,11 +2287,37 @@
 
 				<!-- Tasks -->
 				<div>
+					{#if detailTaskProjects.length > 0}
+						<div class="mb-4 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3">
+							<div class="flex items-start justify-between gap-3">
+								<div>
+									<p class="text-[10px] font-bold uppercase tracking-widest text-indigo-500">
+										{detailTaskProjects.length > 1 ? 'Multiple Projects' : 'Project'}
+									</p>
+									<p class="mt-1 text-sm font-extrabold text-slate-800">
+										{detailTaskProjects.length} Selected Project{detailTaskProjects.length !== 1 ? 's' : ''}
+									</p>
+								</div>
+							</div>
+							<div class="mt-3 flex flex-wrap gap-2">
+								{#each detailTaskProjects as label}
+									<span class="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-slate-600 shadow-sm ring-1 ring-slate-100">
+										{label}
+									</span>
+								{/each}
+							</div>
+						</div>
+					{/if}
 					<p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">Service Tasks</p>
 					{#if detailRecord.tasks.length > 0}
 						<div class="space-y-2">
 							{#each detailRecord.tasks as t}
 								<div class="bg-slate-50 rounded-xl px-4 py-3">
+									{#if getTaskProjectLabel(t)}
+										<p class="mb-1 text-[10px] font-bold uppercase tracking-widest text-indigo-500">
+											{getTaskProjectLabel(t)}
+										</p>
+									{/if}
 									<div class="flex items-center justify-between">
 										<span class="text-sm font-semibold text-slate-700">{t.taskName}</span>
 										{#if t.requiresQuantity && t.quantity != null}
@@ -2408,8 +2471,11 @@
 					<div class="flex flex-col gap-1">
 						<label for="um-role" class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Role</label>
 						<select id="um-role" bind:value={userModal.role} class="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none">
-							<option value="staff">Staff (Field)</option>
-							<option value="admin">Admin / Supervisor</option>
+							<option value="field">Field</option>
+							<option value="admin">Admin</option>
+							<option value="supervisor">Supervisor</option>
+							<option value="sales">Sales</option>
+							<option value="builder">Builder</option>
 						</select>
 					</div>
 					<div class="col-span-2 flex flex-col gap-1">
@@ -2582,19 +2648,6 @@
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	flex-shrink: 0;
-}
-:global(.adm-avatar) {
-	width: 32px;
-	height: 32px;
-	border-radius: 50%;
-	background: linear-gradient(135deg, #2563EB, #0D9488);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	color: white;
-	font-size: .72rem;
-	font-weight: 700;
 	flex-shrink: 0;
 }
 :global(.adm-sf-info) {

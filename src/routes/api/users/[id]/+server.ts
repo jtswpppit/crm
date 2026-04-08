@@ -5,6 +5,15 @@ import { db } from '$lib/db/index';
 import { users, sessions, checkins, checkouts, jobTasks, jobNotes, photos, accountingRecords, assignments } from '$lib/db/schema';
 import type { RequestHandler } from './$types';
 
+type UserRole = 'admin' | 'supervisor' | 'sales' | 'field' | 'builder';
+
+const VALID_ROLES: UserRole[] = ['admin', 'supervisor', 'sales', 'field', 'builder'];
+
+function normalizeRole(role: string): UserRole | null {
+	if (role === 'staff') return 'field';
+	return VALID_ROLES.includes(role as UserRole) ? (role as UserRole) : null;
+}
+
 // PATCH — update name, email, role, phone, password, or archivedAt
 export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.user || locals.user.role !== 'admin') throw error(403, 'Forbidden');
@@ -12,11 +21,12 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	const { id } = params;
 	const body = await request.json();
 	const { name, email, role, phone, password, archive, restore } = body as {
-		name?: string; email?: string; role?: 'admin' | 'staff'; phone?: string;
+		name?: string; email?: string; role?: string; phone?: string;
 		password?: string; archive?: boolean; restore?: boolean;
 	};
 
-	if (role && !['admin', 'staff'].includes(role)) throw error(400, 'role must be admin or staff');
+	const normalizedRole = role ? normalizeRole(role) : null;
+	if (role && !normalizedRole) throw error(400, `role must be one of: ${VALID_ROLES.join(', ')}`);
 
 	const update: Record<string, unknown> = {};
 	if (name !== undefined) update.name = name;
@@ -25,7 +35,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		if (dup.length > 0 && dup[0].id !== id) throw error(409, 'Email already in use');
 		update.email = email;
 	}
-	if (role !== undefined) update.role = role;
+	if (role !== undefined) update.role = normalizedRole;
 	if (phone !== undefined) update.phone = phone || null;
 	if (password !== undefined) {
 		if (password.length < 6) throw error(400, 'password must be at least 6 characters');

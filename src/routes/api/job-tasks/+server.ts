@@ -1,4 +1,5 @@
 import { json, error } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/db/index';
 import { jobTasks } from '$lib/db/schema';
@@ -9,7 +10,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
 
 	const body = await request.json();
-	const { checkinId, taskId, quantity, notes, lat, lng, accuracy, projectId } = body as {
+	const { checkinId, taskId, quantity, notes, lat, lng, accuracy, projectId, completedAt } = body as {
 		checkinId: string;
 		taskId: string;
 		quantity?: number;
@@ -18,6 +19,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		lng?: number;
 		accuracy?: number;
 		projectId?: string | null;
+		completedAt?: string;
 	};
 
 	if (!checkinId || !taskId) throw error(400, 'checkinId and taskId required');
@@ -26,7 +28,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	let address: string | null = null;
 
 	if (lat != null && lng != null) {
-		const geo = await reverseGeocode(lat, lng, process.env.MAPBOX_TOKEN ?? '');
+		const geo = await reverseGeocode(lat, lng, env.MAPBOX_TOKEN);
 		if (geo) {
 			locationName = geo.locationName;
 			address = geo.address;
@@ -46,7 +48,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			accuracy: accuracy ?? null,
 			locationName,
 			address,
-			completedAt: new Date()
+			completedAt: completedAt ? new Date(completedAt) : new Date()
 		})
 		.returning();
 

@@ -11,6 +11,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const file = formData.get('file') as File;
 	const checkinId = formData.get('checkinId') as string;
 	const jobTaskId = (formData.get('jobTaskId') as string) || null;
+	const timestamp = (formData.get('timestamp') as string) || null;
 
 	if (!file || !checkinId) throw error(400, 'file and checkinId required');
 
@@ -25,7 +26,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			checkinId,
 			jobTaskId,
 			filePath,
-			fileSize: buffer.length
+			fileSize: buffer.length,
+			timestamp: timestamp ? new Date(timestamp) : new Date()
 		})
 		.returning();
 

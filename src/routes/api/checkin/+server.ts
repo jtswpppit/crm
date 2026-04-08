@@ -10,17 +10,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!locals.user) throw error(401, 'Unauthorized');
 
 	const body = await request.json();
-	const { projectId, lat, lng, accuracy } = body;
+	const { projectId, lat, lng, accuracy, timestamp } = body;
 
 	if (!projectId) throw error(400, 'projectId required');
 
 	const geo = lat != null && lng != null ? await reverseGeocode(lat, lng, env.MAPBOX_TOKEN) : null;
+	const checkinTime = timestamp ? new Date(timestamp) : new Date();
 
 	const [checkin] = await db
 		.insert(checkins)
 		.values({
 			userId: locals.user.id,
 			projectId,
+			timestamp: checkinTime,
 			lat: lat ?? null,
 			lng: lng ?? null,
 			accuracy: accuracy ?? null,

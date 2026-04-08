@@ -7,6 +7,13 @@ import type { RequestHandler } from './$types';
 
 type UserRole = 'admin' | 'supervisor' | 'sales' | 'field' | 'builder';
 
+const VALID_ROLES: UserRole[] = ['admin', 'supervisor', 'sales', 'field', 'builder'];
+
+function normalizeRole(role: string): UserRole | null {
+	if (role === 'staff') return 'field';
+	return VALID_ROLES.includes(role as UserRole) ? (role as UserRole) : null;
+}
+
 // GET — list all users (admin only)
 export const GET: RequestHandler = async ({ locals }) => {
 	if (!locals.user || locals.user.role !== 'admin') throw error(403, 'Forbidden');
@@ -26,12 +33,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const body = await request.json();
 	const { name, email, password, role, phone } = body as {
 		name: string; email: string; password: string;
-		role: UserRole; phone?: string;
+		role: string; phone?: string;
 	};
 
 	if (!name || !email || !password) throw error(400, 'name, email and password are required');
-	const validRoles: UserRole[] = ['admin', 'supervisor', 'sales', 'field', 'builder'];
-	if (!validRoles.includes(role)) throw error(400, `role must be one of: ${validRoles.join(', ')}`);
+	const normalizedRole = normalizeRole(role);
+	if (!normalizedRole) throw error(400, `role must be one of: ${VALID_ROLES.join(', ')}`);
 	if (password.length < 6) throw error(400, 'password must be at least 6 characters');
 
 	const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
@@ -47,7 +54,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	// Set role and phone (Better Auth doesn't allow client-set role)
 	const [updated] = await db
 		.update(users)
-		.set({ role, phone: phone || null })
+		.set({ role: normalizedRole, phone: phone || null })
 		.where(eq(users.id, result.user.id))
 		.returning({ id: users.id, name: users.name, email: users.email, role: users.role, phone: users.phone, createdAt: users.createdAt });
 
